@@ -32,6 +32,7 @@ def create_mcp_server(app: FastAPI) -> FastApiMCP:
             "recommend_operator_categories",    # POST /api/v1/operators/recommend_categories  ← 结合任务描述/列名给出最多 2 个候选 category
             "list_operators",                   # GET /api/v1/operators/by_category?category=xxx  category 必填，缺省/非法会 40010/40011
             "get_operator_detail_by_name",      # GET /api/v1/operators/details/{name} 单个算子详情
+            "register_operator",                # POST /api/v1/operators/register  ← 先查库确认无可用算子，再注册新算子（写文件+热加载）
             "list_pipelines",                   # GET /api/v1/pipelines/
             "create_pipeline",                  # POST /api/v1/pipelines/
             "update_pipeline",                  # PUT /api/v1/pipelines/{pipeline_id}
@@ -39,6 +40,7 @@ def create_mcp_server(app: FastAPI) -> FastApiMCP:
             "execute_pipeline",                 # POST /api/v1/tasks/execute
             "execute_pipeline_async",           # POST /api/v1/tasks/execute-async
             "get_execution_status",             # GET /api/v1/tasks/execution/{task_id}/status
+            "get_execution_error_detail",       # GET /api/v1/tasks/execution/{task_id}/error_detail  ← 失败任务诊断：错误信息、可用字段列表、输入样本，供 agent 自愈分析
             "get_task_result",                  # GET /api/v1/tasks/execution/{task_id}/result
             "list_datasets",                    # GET /api/v1/datasets/
             "get_dataset_columns",              # GET /api/v1/datasets/columns/{ds_id}

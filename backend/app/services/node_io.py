@@ -40,6 +40,39 @@ def node_cache_dir(cache_root: str, task_id: str, node_id: str) -> str:
     return os.path.join(cache_root, f"{task_id}_output", "nodes", node_id)
 
 
+def count_jsonl_rows(path: str) -> int:
+    """Number of non-blank lines; DataFlow writes a lone newline for 0 rows."""
+    if not path or not os.path.exists(path):
+        return 0
+    with open(path, encoding="utf-8") as handle:
+        return sum(1 for line in handle if line.strip())
+
+
+def skip_empty_input(
+    input_file: str, cache_root: str, task_id: str, node_id: str, detail: Dict[str, Any]
+) -> bool:
+    """Mark a node skipped when its input has no rows.
+
+    Writes an empty output file so downstream nodes see 0 rows and skip too
+    (operators commonly fail on an empty frame, e.g. "missing required
+    columns").  Returns True when the node must not run.
+    """
+    if count_jsonl_rows(input_file) > 0:
+        return False
+    output = node_output_file(cache_root, task_id, node_id)
+    os.makedirs(os.path.dirname(output), exist_ok=True)
+    open(output, "w", encoding="utf-8").close()
+    detail.update(
+        status="skipped",
+        skip_reason="empty input: an upstream node produced 0 rows",
+        node_id=node_id,
+        input_count=0,
+        sample_count=0,
+        output_file=output,
+    )
+    return True
+
+
 def node_output_file(cache_root: str, task_id: str, node_id: str) -> str:
     """Absolute path where the node's operator will write its output.
 
@@ -103,15 +136,44 @@ def materialize_merge(
         branch_cols.append(seen)
 
     actual_key = resolve_merge_key(merge_key, branch_cols)
+    # Bug 1 fix: a key column that exists but is null in every primary row would
+    # collapse the whole branch to a single {None: last_row} entry. Fall back to
+    # positional alignment in that case.
+    if actual_key and branches[0] and not any(r.get(actual_key) is not None for r in branches[0]):
+        logs.append(
+            f"[MERGE] WARN merge key '{actual_key}' has no non-None values in primary branch; falling back to row-order alignment"
+        )
+        actual_key = None
+
     if actual_key:
         logs.append(f"[MERGE] joining {len(branches)} branches on key='{actual_key}' (rows: {[len(b) for b in branches]})")
+        # Bug 2 fix: duplicate keys silently overwrite earlier rows in the index.
+        if len({r.get(actual_key) for r in branches[0]}) < len(branches[0]):
+            logs.append(
+                f"[MERGE] WARN duplicate merge key values found in primary branch; preserving all primary rows"
+            )
         # Build index from first branch
-        index: Dict[Any, Dict[str, Any]] = {r.get(actual_key): dict(r) for r in branches[0]}
+        merged = [dict(row) for row in branches[0]]
+        index: Dict[Any, List[Dict[str, Any]]] = {}
+        for row in merged:
+            index.setdefault(row.get(actual_key), []).append(row)
+        # Bug 3 fix: a column collides if it was already contributed by *any* earlier
+        # branch, not only branch 0. Decide per branch (not per row) so a genuinely
+        # new column keeps its name for every row.
+        prior_cols = set(branch_cols[0])
         for branch_idx, (branch, node_id) in enumerate(zip(branches[1:], branch_node_ids[1:]), 1):
-            cols = branch_cols[branch_idx]
-            base_cols = branch_cols[0]
-            for col in cols[:branch_idx]:
-                _ = col  # already handled
+            dest_by_col: Dict[str, str] = {}
+            for col in branch_cols[branch_idx]:
+                if col == actual_key:
+                    dest_by_col[col] = col  # merge key is never renamed
+                elif col in prior_cols:
+                    dest_by_col[col] = conflict_column_name(col, node_id)
+                    logs.append(
+                        f"[MERGE] WARN column '{col}' from branch '{node_id}' collides with an existing column; renamed to '{dest_by_col[col]}'"
+                    )
+                else:
+                    dest_by_col[col] = col
+            prior_cols.update(branch_cols[branch_idx])
             for record in branch:
                 key_val = record.get(actual_key)
                 if key_val not in index:
@@ -120,9 +182,8 @@ def materialize_merge(
                 for col, value in record.items():
                     if col == actual_key:
                         continue
-                    dest = conflict_column_name(col, node_id) if col in base_cols else col
-                    index[key_val][dest] = value
-        merged = list(index.values())
+                    for primary_row in index[key_val]:
+                        primary_row[dest_by_col.get(col, col)] = value
     else:
         # Row-order alignment
         lengths = [len(b) for b in branches]
@@ -132,12 +193,25 @@ def materialize_merge(
             )
         n = min(lengths)
         merged = []
+        prior_cols = set(branch_cols[0])
+        dest_maps: List[Dict[str, str]] = []
+        for branch_idx, node_id in enumerate(branch_node_ids[1:], 1):
+            dest_by_col: Dict[str, str] = {}
+            for col in branch_cols[branch_idx]:
+                if col in prior_cols:
+                    dest_by_col[col] = conflict_column_name(col, node_id)
+                    logs.append(
+                        f"[MERGE] WARN column '{col}' from branch '{node_id}' collides with an existing column; renamed to '{dest_by_col[col]}'"
+                    )
+                else:
+                    dest_by_col[col] = col
+            prior_cols.update(branch_cols[branch_idx])
+            dest_maps.append(dest_by_col)
         for i in range(n):
             row = dict(branches[0][i])
-            for branch_idx, (branch, node_id) in enumerate(zip(branches[1:], branch_node_ids[1:]), 1):
+            for dest_by_col, branch in zip(dest_maps, branches[1:]):
                 for col, value in branch[i].items():
-                    dest = conflict_column_name(col, node_id) if col in branch_cols[0] else col
-                    row[dest] = value
+                    row[dest_by_col.get(col, col)] = value
             merged.append(row)
         logs.append(f"[MERGE] aligned by row order ({n} rows, {len(branches)} branches)")
 
@@ -229,6 +303,7 @@ def build_node_storage(
     cache_root: str,
     task_id: str,
     node_id: str,
+    operator_module: str = "",
 ):
     """Construct a FileStorage anchored at ``input_file``, writing to per-node cache dir."""
     FileStorage = build_node_storage_class()
@@ -239,4 +314,20 @@ def build_node_storage(
         cache_path=cache_dir,
         file_name_prefix=CACHE_FILE_PREFIX,
         cache_type=CACHE_FILE_TYPE,
+        **storage_type_options(FileStorage, operator_module),
     )
+
+
+def storage_type_options(storage_cls, operator_module: str = "") -> Dict[str, Any]:
+    """Extra FileStorage kwargs for a node running an operator from ``operator_module``."""
+    from app.core.config import settings
+    import inspect
+
+    try:
+        params = inspect.signature(storage_cls.__init__).parameters
+    except (TypeError, ValueError):
+        return {}
+    prefixes = tuple(getattr(settings, "STORAGE_PRESERVE_JSON_TYPES_MODULES", ()) or ())
+    if operator_module and prefixes and operator_module.startswith(prefixes) and "preserve_json_types" in params:
+        return {"preserve_json_types": True}
+    return {}

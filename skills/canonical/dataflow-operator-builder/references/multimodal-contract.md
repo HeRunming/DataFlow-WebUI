@@ -13,7 +13,7 @@ Follow these naming conventions for `run()` parameters:
 | `input_image_key`, `*_image_key`, `*_image_path` | image | `input_image_key`, `src_image_key` |
 | `input_audio_key`, `*_audio_key`, `*_audio_path`, `speech_key` | audio | `input_audio_key`, `speech_key` |
 | `input_video_key`, `*_video_key`, `*_video_path` | video | `input_video_key` |
-| `output_key`, `*_output_key` | text/generic output | `output_key`, `caption_output_key` |
+| `output_key`, `output_*_key` | text/generic output | `output_key`, `output_caption_key` |
 
 These names are matched case-insensitively as whole words or underscore-separated segments (so `imagepath` does not match `image`). The implementation is `infer_param_modality()` in the `media_assets` service module.
 
@@ -21,7 +21,9 @@ These names are matched case-insensitively as whole words or underscore-separate
 
 Operators that **read** media must tolerate absolute paths. They do not need to handle relative paths — the harness normalises them before the operator runs. Operators should never `os.chdir()` to resolve paths (the engine already does that for its own purposes; operators run inside the chdir'ed directory).
 
-Operators that **write** media must write to a path derived from `storage.cache_path` and **return an absolute path** as the output field value. The harness's media endpoint locates generated media by reading the `output_file` recorded in `operators_detail`, so all generated paths must be resolvable from the absolute path stored in the field.
+Operators that **write** media must write to a path derived from `storage.cache_path` (or to a `save_dir` / `output_dir` init parameter — the harness rewrites relative values of those to the node's cache directory) and **return an absolute path** as the output field value. The harness's media endpoint locates generated media by reading the `output_file` recorded in `operators_detail`, so all generated paths must be resolvable from the absolute path stored in the field.
+
+Model backends other than a chat LLM go in `__init__` parameters named `<role>_serving` (`vlm_serving`, `tts_serving`, ...) or `<role>_servings` for a list. The harness detects these names (and `LLMServingABC` / `*ServingProtocol` annotations) and injects serving instances from its registry.
 
 ```python
 # Correct: writes to storage.cache_path and stores absolute path
