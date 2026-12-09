@@ -43,7 +43,8 @@ All three numbers come from `upstream/evaluation/report_scores.py image`:
 evaluation/image_generation_5151/
 ├── README.md                 Chinese documentation
 ├── README.en.md              this file
-├── verify_scores.py          recompute overall and check the formula (stdlib only)
+├── verify_scores.py          recompute overall and per-dimension scores (stdlib only)
+├── results/                  aggregate scores and source map (28 KB)
 └── upstream/                 evaluation and generation code
     ├── evaluation/
     │   ├── image/            Qwen-Image-Bench and LongText-Bench generation entry points
@@ -99,6 +100,24 @@ python verify_scores.py <csv path>
 ```
 
 `verify_scores.py` reads only the CSV, uses the standard library, and imports nothing from `upstream/`.
+
+## Result files
+
+`results/` keeps only aggregate-level files (28 KB in total); per-sample artifacts stay on the
+public dataset [MewtwoX23/AIGC_PKU](https://huggingface.co/datasets/MewtwoX23/AIGC_PKU).
+
+| File | Content |
+|---|---|
+| `results/image_report.csv` | perception, Chinese OCR and overall for all nine methods |
+| `results/qwen_image_bench_{gems,scope}_scores.json` | five level-1 dimension scores plus level-2 and level-3 breakdown |
+| `results/longtext_bench_{gems,scope,gpt_image_2}_scores.json` | OCR aggregate and sample count |
+| `results/release_counts.json` | sample counts per dataset directory |
+| `results/SOURCES.md` | origin of every file, and the per-sample files deliberately left on the dataset |
+
+`verify_scores.py` checks two things: that overall equals the mean of perception and OCR, and that
+perception equals the mean of the five level-1 dimensions divided by 100. Prompts, benchmark
+metadata and judge weights are all public, so the full generation-and-scoring run in
+`upstream/evaluation/README.md` is reproducible.
 
 ## Mapping to the acceptance report
 

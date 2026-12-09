@@ -43,7 +43,8 @@
 evaluation/image_generation_5151/
 ├── README.md                 本文件
 ├── README.en.md              英文说明
-├── verify_scores.py          复算综合分并校验归一化口径（只需 Python 标准库）
+├── verify_scores.py          复算综合分与分项得分（只需 Python 标准库）
+├── results/                  汇总分数与来源说明（28 KB）
 └── upstream/                 评测与生成代码
     ├── evaluation/
     │   ├── image/            Qwen-Image-Bench 与 LongText-Bench 生成入口
@@ -103,6 +104,22 @@ python verify_scores.py <csv 路径>
 ```
 
 `verify_scores.py` 只读 CSV，用标准库实现，不加载 `upstream/` 中的任何模块。
+
+## 结果文件
+
+`results/` 只保留汇总层级的小文件（合计 28 KB），逐样本产物保留在公开数据集
+[MewtwoX23/AIGC_PKU](https://huggingface.co/datasets/MewtwoX23/AIGC_PKU)。
+
+| 文件 | 内容 |
+|---|---|
+| `results/image_report.csv` | 9 个方法的感知分、中文 OCR、综合分 |
+| `results/qwen_image_bench_{gems,scope}_scores.json` | 五个一级维度及二级、三级得分 |
+| `results/longtext_bench_{gems,scope,gpt_image_2}_scores.json` | OCR 汇总与样本数 |
+| `results/release_counts.json` | 数据集各目录样本数 |
+| `results/SOURCES.md` | 每个文件在数据集中的来源，以及未收入仓库的逐样本文件清单 |
+
+`verify_scores.py` 复算两项内容：综合分是否等于感知分与 OCR 的均值；感知分是否等于五个一级维度的均值除以 100。
+输入提示词、评测元数据与判分权重全部公开，按 `upstream/evaluation/README.md` 的命令可重新生成并打分。
 
 ## 与验收报告的对应
 
